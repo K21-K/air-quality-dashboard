@@ -19,17 +19,6 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-        with:
-          filter: blob:none
-          sparse-checkout: |
-            /.github
-            /src
-            /tests
-            /pyproject.toml
-            /README.md
-            /DSS.py
-            /aqi_exports.py
-          sparse-checkout-cone-mode: false
 
       - uses: actions/setup-python@v7
         with:
