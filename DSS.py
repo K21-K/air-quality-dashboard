@@ -1,6 +1,5 @@
 import pandas as pd
 import numpy as np
-import matplotlib.pyplot as plt
 from sklearn.model_selection import train_test_split, KFold, cross_val_score
 from sklearn.preprocessing import StandardScaler, LabelEncoder
 from sklearn.ensemble import RandomForestClassifier
@@ -8,15 +7,20 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.svm import SVC
 from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score, confusion_matrix
 import tkinter as tk
-from tkinter import messagebox
+from tkinter import filedialog, messagebox
 from tkinter import font as tkfont
 from tkinter import ttk
 from PIL import Image, ImageTk  
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+from pathlib import Path
+
+from aqi_exports import ReportExportJob, build_city_figure, safe_filename_component
 
 
 np.random.seed(42)
 
-data = pd.read_csv('global_air_pollution_data.csv')
+project_dir = Path(__file__).resolve().parent
+data = pd.read_csv(project_dir / 'global_air_pollution_data.csv')
 data.columns = [col.strip() for col in data.columns]  
 
 data['country_name'] = data['country_name'].astype(str)
@@ -77,39 +81,157 @@ def update_cities(*args):
     city_combobox.set('')
 
 def plot_data_for_city():
+    selected_country = country_combobox.get().strip()
     city_name = city_combobox.get().strip()
-    city_data = data[data['city_name'].str.lower() == city_name.lower()]
-    
-    if city_data.empty:
-        messagebox.showerror("Error", "City not found!")
+    if not selected_country:
+        messagebox.showwarning("Select a country", "Please select a country first.")
         return
-    
-    metrics = ['aqi_value', 'co_aqi_value', 'ozone_aqi_value', 'no2_aqi_value', 'pm2.5_aqi_value']
-    metric_names = ['AQI', 'CO AQI', 'Ozone AQI', 'NO2 AQI', 'PM2.5 AQI']
-    values = city_data[metrics].values.flatten()
-    
-    aqi = city_data['aqi_value'].values[0]
-    air_quality = 'Good' if aqi <= 50 else 'Not Good'
-    
-    highest_pollutant = metric_names[np.argmax(values)]
-    
-    plt.figure(figsize=(10, 6))
-    plt.bar(metric_names, values, color='skyblue')
-    plt.xlabel('Metrics')
-    plt.ylabel('Values')
-    plt.title(f'Air Quality Metrics for {city_name}')
-    
-    plt.text(0.5, -0.4, f'Air Quality: {air_quality}', ha='center', fontsize=12, color='red', transform=plt.gca().transAxes)
-    plt.text(0.5, -0.15, f'Highest Pollutant: {highest_pollutant}', ha='center', fontsize=12, color='red', transform=plt.gca().transAxes)
-    
-    plt.tight_layout()
-    plt.show()
+    if not city_name:
+        messagebox.showwarning("Select a city", "Please select a city first.")
+        return
+
+    city_data = data[
+        (data['country_name'] == selected_country)
+        & (data['city_name'].str.lower() == city_name.lower())
+    ]
+    if city_data.empty:
+        messagebox.showerror("City not found", "The selected city was not found in this country.")
+        return
+
+    figure = build_city_figure(city_data.iloc[0])
+    chart_window = tk.Toplevel(root)
+    chart_window.title(f"Air Quality Metrics — {city_name}")
+    chart_canvas = FigureCanvasTkAgg(figure, master=chart_window)
+    chart_canvas.draw()
+    chart_canvas.get_tk_widget().pack(fill="both", expand=True)
+    chart_window.protocol("WM_DELETE_WINDOW", lambda: close_chart(chart_window, figure))
+
+def close_chart(chart_window, figure):
+    figure.clear()
+    chart_window.destroy()
+
+def start_report_export(scope):
+    if scope == "city":
+        selected_country = country_combobox.get().strip()
+        city_name = city_combobox.get().strip()
+        if not selected_country:
+            messagebox.showwarning("Select a country", "Please select a country first.")
+            return
+        if not city_name:
+            messagebox.showwarning("Select a city", "Please select a city first.")
+            return
+        rows = data[
+            (data['country_name'] == selected_country)
+            & (data['city_name'].str.lower() == city_name.lower())
+        ]
+        if rows.empty:
+            messagebox.showerror("City not found", "The selected city was not found in this country.")
+            return
+        rows = rows.sort_values('city_name', key=lambda values: values.astype(str).str.casefold())
+        default_name = (
+            f"{safe_filename_component(selected_country)}_"
+            f"{safe_filename_component(city_name)}_air_quality"
+        )
+        title = "Export city report"
+    else:
+        selected_country = country_combobox.get().strip()
+        if not selected_country:
+            messagebox.showwarning("Select a country", "Please select a country first.")
+            return
+        rows = data[data['country_name'] == selected_country]
+        if rows.empty:
+            messagebox.showinfo("No city data", "There are no city records for this country.")
+            return
+        rows = rows.sort_values('city_name', key=lambda values: values.astype(str).str.casefold())
+        if len(rows) > 1000 and not messagebox.askyesno(
+            "Large country export",
+            f"This export will create {len(rows):,} charts and may take a while. Continue?",
+        ):
+            return
+        default_name = f"{safe_filename_component(selected_country)}_air_quality"
+        title = "Export country report"
+
+    selected_path = filedialog.asksaveasfilename(
+        parent=root,
+        title=title,
+        initialfile=f"{default_name}.pdf",
+        defaultextension=".pdf",
+        filetypes=(("PDF report", "*.pdf"),),
+    )
+    if not selected_path:
+        return
+
+    output_base = Path(selected_path).expanduser().with_suffix("")
+    targets = (
+        Path(f"{output_base}.pdf"),
+        Path(f"{output_base}.md"),
+        output_base.parent / f"{output_base.name}_assets",
+    )
+    conflicts = [str(target) for target in targets if target.exists()]
+    if conflicts and not messagebox.askyesno(
+        "Replace existing export?",
+        "One or more matching output files already exist. Replace the PDF, Markdown file, and chart folder?",
+    ):
+        return
+
+    try:
+        job = ReportExportJob(rows.to_dict(orient="records"), output_base)
+    except Exception as error:
+        messagebox.showerror("Export failed", f"Could not start the export:\n{error}")
+        return
+
+    progress_window = tk.Toplevel(root)
+    progress_window.title("Creating reports")
+    progress_window.transient(root)
+    progress_window.resizable(False, False)
+    progress_window.grab_set()
+    progress_text = tk.StringVar(value=f"Preparing {job.total:,} chart(s)…")
+    tk.Label(progress_window, textvariable=progress_text, padx=20, pady=12).pack(fill="x")
+    progress = ttk.Progressbar(progress_window, maximum=job.total, length=360, mode="determinate")
+    progress.pack(padx=20, pady=(0, 12))
+    cancel_requested = {"value": False}
+    cancel_button = ttk.Button(progress_window, text="Cancel")
+    cancel_button.pack(pady=(0, 16))
+
+    def request_cancel():
+        cancel_requested["value"] = True
+        progress_text.set("Cancelling and removing staged output…")
+        cancel_button.configure(state="disabled")
+
+    cancel_button.configure(command=request_cancel)
+    progress_window.protocol("WM_DELETE_WINDOW", request_cancel)
+
+    def export_next():
+        if cancel_requested["value"]:
+            job.cancel()
+            progress_window.destroy()
+            messagebox.showinfo("Export cancelled", "No report files were saved.")
+            return
+        try:
+            more_charts = job.export_next()
+            progress.configure(value=job.completed)
+            progress_text.set(f"Creating chart {job.completed:,} of {job.total:,}…")
+            if more_charts:
+                root.after(1, export_next)
+                return
+            output_paths = job.finish()
+            progress_window.destroy()
+            messagebox.showinfo(
+                "Export complete",
+                "Created:\n" + "\n".join(str(path) for path in output_paths),
+            )
+        except Exception as error:
+            job.cancel()
+            progress_window.destroy()
+            messagebox.showerror("Export failed", f"The reports could not be created:\n{error}")
+
+    root.after(1, export_next)
 
 def open_feedback_dialog():
     def submit_feedback():
         feedback = feedback_text.get("1.0", tk.END).strip()
         if feedback:
-            with open("feedback.txt", "a") as file:
+            with open(project_dir / "feedback.txt", "a", encoding="utf-8") as file:
                 file.write(feedback + "\n")
             messagebox.showinfo("Feedback", "Thank you for your feedback!")
             feedback_dialog.destroy()
@@ -130,7 +252,7 @@ def open_feedback_dialog():
 root = tk.Tk()
 root.title("Air Quality Metrics")
 root.state('zoomed')  
-bg_image = Image.open("background.png")
+bg_image = Image.open(project_dir / "background.png")
 bg_image = bg_image.resize((root.winfo_screenwidth(), root.winfo_screenheight()), Image.LANCZOS)
 bg_photo = ImageTk.PhotoImage(bg_image)
 
@@ -156,7 +278,25 @@ city_combobox.grid(row=1, column=1, padx=10, pady=10)
 plot_button = tk.Button(frame, text="Plot Data", command=plot_data_for_city, font=custom_font, bg='light blue')
 plot_button.grid(row=2, column=0, columnspan=2, pady=10)
 
+export_city_button = tk.Button(
+    frame,
+    text="Export City",
+    command=lambda: start_report_export("city"),
+    font=custom_font,
+    bg='light blue',
+)
+export_city_button.grid(row=3, column=0, padx=10, pady=10)
+
+export_country_button = tk.Button(
+    frame,
+    text="Export Country",
+    command=lambda: start_report_export("country"),
+    font=custom_font,
+    bg='light blue',
+)
+export_country_button.grid(row=3, column=1, padx=10, pady=10)
+
 feedback_button = tk.Button(frame, text="Provide Feedback", command=open_feedback_dialog, font=custom_font, bg='light blue')
-feedback_button.grid(row=3, column=0, columnspan=2, pady=10)
+feedback_button.grid(row=4, column=0, columnspan=2, pady=10)
 
 root.mainloop()
