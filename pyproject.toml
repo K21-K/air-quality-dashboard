@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "air-quality-index"
+version = "0.1.0"
+description = "View city air-quality metrics and export chart reports."
+readme = "README.md"
+license = "Unlicense"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "matplotlib>=3.8,<4.0",
+    "pandas>=2.1,<3.0",
+    "pillow>=10.0,<12.0",
+]
+
+[project.optional-dependencies]
+dev = ["pypdf>=5.0,<7.0", "pytest>=8.0,<10.0", "ruff>=0.11,<1.0"]
+
+[project.scripts]
+air-quality-index = "air_quality_index.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+air_quality_index = ["assets/*.csv", "assets/*.png"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.format]
+quote-style = "double"
