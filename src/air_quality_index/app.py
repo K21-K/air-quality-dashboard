@@ -5,8 +5,11 @@ from __future__ import annotations
 import tkinter as tk
 from collections.abc import Callable
 from pathlib import Path
+from queue import Empty, Queue
+from threading import Thread
 from tkinter import filedialog, messagebox, ttk
 from tkinter import font as tkfont
+from webbrowser import open as open_url
 
 import pandas as pd
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
@@ -15,6 +18,8 @@ from PIL import Image, ImageTk
 
 from .data import default_background_file, load_city_data, sort_city_rows
 from .exports import ReportExportJob, build_city_figure, safe_filename_component
+from .weather import CurrentWeather, OpenMeteoWeatherService
+from .weather_display import format_weather_details
 
 
 class AirQualityApp:
@@ -25,10 +30,14 @@ class AirQualityApp:
         root: tk.Tk,
         data: pd.DataFrame,
         export_job_factory: Callable[..., ReportExportJob] = ReportExportJob,
+        weather_service: OpenMeteoWeatherService | None = None,
     ) -> None:
         self.root = root
         self.data = data
         self.export_job_factory = export_job_factory
+        self.weather_service = (
+            weather_service if weather_service is not None else OpenMeteoWeatherService()
+        )
         self.feedback_file = Path.cwd() / "feedback.txt"
         self._build_window()
 
@@ -150,9 +159,92 @@ class AirQualityApp:
         figure = build_city_figure(rows.iloc[0])
         chart_window = tk.Toplevel(self.root)
         chart_window.title(f"Air Quality Metrics — {city_name}")
-        chart_canvas = FigureCanvasTkAgg(figure, master=chart_window)
+        chart_window.geometry("1400x850")
+        content = ttk.Frame(chart_window, padding=12)
+        content.pack(fill="both", expand=True)
+
+        chart_canvas = FigureCanvasTkAgg(figure, master=content)
         chart_canvas.draw()
-        chart_canvas.get_tk_widget().pack(fill="both", expand=True)
+        chart_canvas.get_tk_widget().pack(side="left", fill="both", expand=True)
+
+        weather_panel = ttk.LabelFrame(content, text="Current weather", padding=16)
+        weather_panel.pack(side="right", fill="y", padx=(14, 0))
+        weather_status = tk.StringVar(master=chart_window, value="Loading current weather…")
+        weather_details = tk.StringVar(master=chart_window, value="")
+        ttk.Label(
+            weather_panel,
+            textvariable=weather_status,
+            wraplength=250,
+            justify="left",
+        ).pack(anchor="w", pady=(0, 12))
+        ttk.Label(
+            weather_panel,
+            textvariable=weather_details,
+            wraplength=250,
+            justify="left",
+        ).pack(anchor="w")
+        retry_button = ttk.Button(weather_panel, text="Retry")
+        retry_button.pack(anchor="w", pady=(14, 12))
+        retry_button.state(["disabled"])
+        attribution = tk.Label(
+            weather_panel,
+            text="Weather data by Open-Meteo.com",
+            fg="#145ea8",
+            cursor="hand2",
+            font=("TkDefaultFont", 9, "underline"),
+        )
+        attribution.pack(anchor="w", side="bottom")
+        attribution.bind("<Button-1>", lambda _event: open_url("https://open-meteo.com/"))
+
+        def load_weather() -> None:
+            weather_status.set("Loading current weather…")
+            weather_details.set("")
+            retry_button.state(["disabled"])
+            result_queue: Queue[tuple[CurrentWeather | None, Exception | None]] = Queue(maxsize=1)
+
+            def request_weather() -> None:
+                try:
+                    weather = self.weather_service.get_current(
+                        city_name,
+                        str(rows.iloc[0]["country_name"]),
+                    )
+                    result_queue.put((weather, None))
+                except Exception as error:
+                    result_queue.put((None, error))
+
+            Thread(target=request_weather, daemon=True).start()
+
+            def receive_weather() -> None:
+                try:
+                    current_weather, error = result_queue.get_nowait()
+                except Empty:
+                    try:
+                        if chart_window.winfo_exists():
+                            self.root.after(100, receive_weather)
+                    except tk.TclError:
+                        return
+                    return
+
+                try:
+                    if not chart_window.winfo_exists():
+                        return
+                except tk.TclError:
+                    return
+
+                if error is not None or current_weather is None:
+                    weather_status.set("Weather is unavailable.")
+                    weather_details.set(str(error or "The weather service returned no conditions."))
+                    retry_button.state(["!disabled"])
+                    return
+
+                weather_status.set(f"{current_weather.city_name}, {current_weather.country_name}")
+                weather_details.set(format_weather_details(current_weather))
+                retry_button.state(["disabled"])
+
+            self.root.after(100, receive_weather)
+
+        retry_button.configure(command=load_weather)
+        load_weather()
         chart_window.protocol("WM_DELETE_WINDOW", lambda: self.close_chart(chart_window, figure))
 
     @staticmethod

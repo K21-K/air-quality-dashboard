@@ -34,6 +34,15 @@ open the same app. Feedback submitted in the app is appended to `feedback.txt`
 in the current working directory. `air-quality-index --help` lists command
 options.
 
+## Current weather
+
+Click **Plot Data** to open the AQI chart and load current weather for the
+selected city. Weather is current context and is not time-aligned with the
+historical AQI dataset. The app requires an internet connection for weather;
+the AQI chart remains available if the lookup fails, and the weather panel has
+a retry button. Weather data is provided by [Open-Meteo](https://open-meteo.com/).
+See [DATASETS.md](DATASETS.md) for provider and attribution details.
+
 ## Export reports
 
 Choose **Export City** for the selected city or **Export Country** for every row
@@ -52,9 +61,8 @@ aqi_exports.py          compatibility export imports
 DATASETS.md             tracked data and asset provenance notes
 ```
 
-`LICENSE` applies to the software. See [DATASETS.md](DATASETS.md) for data and
-asset provenance notes. The existing `feedback.txt` includes an open request to
-show current weather beside AQI values.
+`LICENSE` applies to the software. See [DATASETS.md](DATASETS.md) for data,
+asset, and weather provider notes.
 
 Run the checks with:
 
